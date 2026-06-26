@@ -763,11 +763,14 @@ let imgDB = null;
 
 function openImgDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IMG_DB_NAME, 1);
+    const req = indexedDB.open(IMG_DB_NAME, 2);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       if (!db.objectStoreNames.contains(IMG_STORE_NAME)) {
         db.createObjectStore(IMG_STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains('meta')) {
+        db.createObjectStore('meta');
       }
     };
     req.onsuccess = (e) => { imgDB = e.target.result; resolve(imgDB); };
@@ -799,6 +802,24 @@ function imgDBDelete(id) {
     tx.objectStore(IMG_STORE_NAME).delete(id);
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error);
+  });
+}
+
+function metaDBPut(data) {
+  return new Promise((resolve, reject) => {
+    const tx = imgDB.transaction('meta', 'readwrite');
+    tx.objectStore('meta').put(JSON.stringify(data), STORAGE_KEY);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function metaDBGet() {
+  return new Promise((resolve, reject) => {
+    const tx = imgDB.transaction('meta', 'readonly');
+    const req = tx.objectStore('meta').get(STORAGE_KEY);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
   });
 }
 
@@ -869,8 +890,17 @@ function generateId() {
 
 async function loadData() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    moments = raw ? JSON.parse(raw) : [];
+    // Try IndexedDB first
+    const raw = await metaDBGet();
+    if (raw) {
+      moments = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } else {
+      // Fallback to localStorage for legacy data
+      const lsRaw = localStorage.getItem(STORAGE_KEY);
+      moments = lsRaw ? JSON.parse(lsRaw) : [];
+      // Migrate to IndexedDB immediately
+      if (lsRaw) { await metaDBPut(moments); }
+    }
     // Resolve all idb:// references to blob URLs
     for (const m of moments) {
       if (m.images && m.images.length) {
@@ -884,7 +914,7 @@ async function loadData() {
   } catch { moments = []; }
 }
 
-function saveData() {
+async function saveData() {
   // Strip blob URLs before saving: convert back to idb:// references and keep data URLs as-is
   const toSave = moments.map(m => {
     const m2 = { ...m };
@@ -898,7 +928,13 @@ function saveData() {
     }
     return m2;
   });
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+  try {
+    await metaDBPut(toSave);
+  } catch (e) {
+    // IndexedDB write failed – show error to user
+    alert('保存失败：存储空间不足，请清理浏览器数据后重试。');
+    console.error('IndexedDB save error:', e);
+  }
 }
 
 function getBallRadius(moment) {
