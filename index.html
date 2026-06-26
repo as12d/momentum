@@ -931,9 +931,23 @@ async function saveData() {
   try {
     await metaDBPut(toSave);
   } catch (e) {
-    // IndexedDB write failed – show error to user
-    alert('保存失败：存储空间不足，请清理浏览器数据后重试。');
     console.error('IndexedDB save error:', e);
+    // 回退1：尝试 localStorage（仅保存文本，不含图片以减小体积）
+    try {
+      const textOnly = toSave.map(({ images, ...rest }) => ({ ...rest, images: [] }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(textOnly));
+      alert('存储空间已满，已自动保存文本内容到浏览器本地。图片暂未保存，建议清理空间后重新上传图片。');
+    } catch (e2) {
+      // 回退2：自动下载 JSON 文件备份
+      const textOnly = toSave.map(({ images, ...rest }) => ({ ...rest, images: [] }));
+      const jsonStr = JSON.stringify(textOnly, null, 2);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([jsonStr], { type: 'application/json' }));
+      a.download = `moment-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      alert('所有存储空间已满！当前内容已自动下载为备份文件（moment-backup-xxx.json），请清理浏览器数据后重新导入。');
+    }
   }
 }
 
